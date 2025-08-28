@@ -18,6 +18,15 @@ pub fn launch_tasks(
 ) {
     debug!("launching momento protocol tasks");
 
+    let credential_provider = match CredentialProvider::from_env_var("MOMENTO_API_KEY".to_string())
+    {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("MOMENTO_API_KEY key should be valid: {e}");
+            std::process::exit(1);
+        }
+    };
+
     for _ in 0..config.client().unwrap().poolsize() {
         let client = {
             let _guard = runtime.enter();
@@ -28,23 +37,15 @@ pub fn launch_tasks(
                 std::process::exit(1);
             }
 
-            let credential_provider =
-                match CredentialProvider::from_env_var("MOMENTO_API_KEY".to_string()) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!("MOMENTO_API_KEY key should be valid: {e}");
-                        std::process::exit(1);
-                    }
-                };
             match CacheClient::builder()
                 .default_ttl(Duration::from_secs(900))
                 .configuration(LowLatency::v1())
-                .credential_provider(credential_provider)
+                .credential_provider(credential_provider.clone())
                 .build()
             {
                 Ok(c) => c,
                 Err(e) => {
-                    eprintln!("could not create cache client: {}", e);
+                    eprintln!("could not create cache client: {:?}", e);
                     std::process::exit(1);
                 }
             }
@@ -55,7 +56,12 @@ pub fn launch_tasks(
 
         // create one task per channel
         for _ in 0..config.client().unwrap().concurrency() {
-            runtime.spawn(task(config.clone(), client.clone(), work_receiver.clone()));
+            runtime.spawn(task(
+                config.clone(),
+                client.clone(),
+                credential_provider.clone(),
+                work_receiver.clone(),
+            ));
         }
     }
 }
@@ -63,8 +69,21 @@ pub fn launch_tasks(
 async fn task(
     config: Config,
     mut client: CacheClient,
+    credential_provider: CredentialProvider,
     work_receiver: Receiver<ClientWorkItemKind<ClientRequest>>,
 ) -> Result<()> {
+    // TODO - this is like, not how this should work, but we're just trying to get _something_. Don't PR this.
+    let (protosocket_client, connection_task) =
+        ProtosocketCacheClient::new_unauthenticated(
+            std::env::var("MOMENTO_PROTOSOCKET_ADDRESS").expect("MOMENTO_PROTOSOCKET_ADDRESS is not set"),
+        )
+            .await.expect("could not create protosocket client");
+
+    tokio::spawn(connection_task);
+    let protosocket_client = protosocket_client.authenticate(
+        credential_provider
+    ).await.expect("could not authenticate protosocket client");
+
     let cache_name = config.target().cache_name().unwrap_or_else(|| {
         eprintln!("cache name is not specified in the `target` section");
         std::process::exit(1);
@@ -83,8 +102,8 @@ async fn task(
                 /*
                  * KEY-VALUE
                  */
-                ClientRequest::Get(r) => get(&mut client, &config, cache_name, r).await,
-                ClientRequest::Set(r) => set(&mut client, &config, cache_name, r).await,
+                ClientRequest::Get(r) => get(&protosocket_client, &config, cache_name, r).await,
+                ClientRequest::Set(r) => set(&protosocket_client, &config, cache_name, r).await,
                 ClientRequest::Delete(r) => delete(&mut client, &config, cache_name, r).await,
 
                 /*

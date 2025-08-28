@@ -4,7 +4,7 @@ use ::momento::cache::GetResponse;
 
 /// Retrieve a key-value pair from the cache.
 pub async fn get(
-    client: &mut CacheClient,
+    client: &ProtosocketCacheClient,
     config: &Config,
     cache_name: &str,
     request: workload::client::Get,

@@ -1,4 +1,4 @@
-use momento::MomentoError;
+use momento::{MomentoError, ProtosocketCacheError};
 use momento::MomentoErrorCode;
 
 pub mod common;
@@ -26,6 +26,21 @@ impl From<MomentoError> for ResponseError {
         match other.error_code {
             MomentoErrorCode::LimitExceededError { .. } => ResponseError::Ratelimited,
             MomentoErrorCode::TimeoutError { .. } => ResponseError::BackendTimeout,
+            _ => ResponseError::Exception,
+        }
+    }
+}
+
+impl From<ProtosocketCacheError> for ResponseError {
+    fn from(value: ProtosocketCacheError) -> Self {
+        match value {
+            ProtosocketCacheError::CommandError { cause } => {
+                match cause.code {
+                    8 => ResponseError::Ratelimited,
+                    4 => ResponseError::BackendTimeout,
+                    _ => ResponseError::Exception,
+                }
+            }
             _ => ResponseError::Exception,
         }
     }
