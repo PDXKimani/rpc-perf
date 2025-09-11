@@ -11,6 +11,8 @@ pub struct Storage {
     request_timeout: u64,
     // number of threads for client tasks
     threads: usize,
+    // size of the queue per thread.
+    queue_size: usize,
     store_name: Option<String>,
 }
 
@@ -29,6 +31,10 @@ impl Storage {
 
     pub fn concurrency(&self) -> usize {
         std::cmp::max(1, self.concurrency)
+    }
+
+    pub fn queue_size(&self) -> usize {
+        self.queue_size
     }
 
     pub fn store_name(&self) -> Option<&str> {
